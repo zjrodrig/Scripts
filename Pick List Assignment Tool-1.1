@@ -1,0 +1,333 @@
+// ==UserScript==
+// @name         Pick List Assignment Tool
+// @namespace    http://tampermonkey.net/
+// @version      1.1
+// @description  AÃ±ade sugerencias de AAs en el campo de bÃºsqueda del banner "Assign procurement lists"
+// @author       zjrodrig@
+// @match        https://eu.store-management.f3.amazon.dev/*
+// @updateURL    https://drive.corp.amazon.com/documents/zjrodrig@/Pick%20List%20Assignment%20Tool-1.2.user.js
+// @downloadURL  https://drive.corp.amazon.com/documents/zjrodrig@/Pick%20List%20Assignment%20Tool-1.1.user.js
+// @grant        none
+// ==/UserScript==
+
+(function () {
+    'use strict';
+
+    // =============================================
+    // CONFIGURACIÃ“N DE CHUNKING
+    // =============================================
+    const MAX_IDS_PER_REQUEST = 50;
+    const PARAM_NAME = 'procurementListIds';
+    // =============================================
+
+    // =============================================
+    // LISTA DE AAs
+    // =============================================
+    const AA_LIST = [
+        'abatalgw', 'abenchri', 'accasa', 'alanmori', 'albertoi',
+        'alejreas', 'aljavie', 'alodavi', 'alondvap', 'anadelpp',
+        'andrepeq', 'anglara', 'angmpach', 'arejesut', 'asensdam',
+        'asusmart', 'aurodiaz', 'ayalayda', 'barbeign', 'batuecas',
+        'bcandido', 'bgocarlo', 'brriball', 'btailvas', 'bugalljx',
+        'cagniesz', 'caldedeg', 'canbmarc', 'castridm', 'ccanadas',
+        'cecsanch', 'ciopein', 'cistuej', 'codurann', 'cstroin',
+        'culcalex', 'cyconec', 'davisevi', 'dayaniav', 'deajesuq',
+        'demagda', 'diazmmj', 'dingina', 'djuanpar', 'dunarem',
+        'dviddi', 'eduawobr', 'egomaril', 'enrmolin', 'escokeva',
+        'evemonti', 'fardjoub', 'fbejavie', 'femalber', 'ferreroi',
+        'feryaiza', 'fggar', 'fmluis', 'galanrav', 'galldani',
+        'garcmanp', 'gemap', 'ggabelen', 'gomezmza', 'gramiism',
+        'guzmarye', 'haraqbra', 'herasdan', 'hidaqcar', 'hildamp',
+        'hluisalz', 'hmanubar', 'idaartea', 'iglest', 'igonwill',
+        'ihersara', 'ikourdk', 'ionelman', 'ionracuc', 'ivanherh',
+        'ivanmeri', 'ivasanza', 'ivasierr', 'jaimsamu', 'javerlo',
+        'jazoguer', 'jbenjume', 'jddizmn', 'jmuri', 'johcruzm',
+        'jorgquev', 'joxcaste', 'juancafo', 'julysuar', 'kaptijnc',
+        'kekmuril', 'langieoc', 'lopekrl', 'lopezadv', 'lopezpj',
+        'lumayora', 'maatance', 'machli', 'mateost', 'mdavmedi',
+        'mguerom', 'miguetga', 'mikuluca', 'miridinu', 'mlloacha',
+        'mlopm', 'mnnorieg', 'mohamaiz', 'morellag', 'mouafae',
+        'munj', 'ndonange', 'nelsotgo', 'neremoya', 'ngegarc',
+        'ngevela', 'nietangi', 'nocadeng', 'oanarago', 'ocariine',
+        'olzlara', 'ovief', 'paniajav', 'pecortij', 'psebasmi',
+        'qcamila', 'quinbrio', 'ralead', 'raplazav', 'rayagdan',
+        'rcautela', 'rclope', 'remilioa', 'rffebles', 'robkguev',
+        'rocru', 'ruijorge', 'ruizddey', 'ruizvblo', 'sanjosad',
+        'santodca', 'santvtam', 'sapmarkc', 'sebcarmh', 'sergihre',
+        'sernnico', 'sibmaham', 'siercris', 'sifalzam', 'steevsan',
+        'styranie', 'susannif', 'tabatdia', 'tartau', 'taylicar',
+        'tzapatpa', 'valdeans', 'vaquejav', 'vbamjesu', 'villacta',
+        'villarlv', 'vimelani', 'virglope', 'xbedarvi', 'xcamelis',
+        'yasekram', 'ybarreir', 'ybbucche', 'yousseiz', 'zjrodrig',
+        'jperjorg', 'zgarcpat'
+    ];
+    // =============================================
+
+
+    // =============================================
+    // INTERCEPTOR XHR CON CHUNKING PARA PETICIONES LARGAS
+    // =============================================
+    const originalOpen = XMLHttpRequest.prototype.open;
+    const originalSend = XMLHttpRequest.prototype.send;
+
+    XMLHttpRequest.prototype.open = function (method, url, ...rest) {
+        this._url = url;
+        this._method = method;
+        return originalOpen.apply(this, [method, url, ...rest]);
+    };
+
+    XMLHttpRequest.prototype.send = function (body) {
+        const url = this._url || '';
+
+        if (
+            this._method === 'GET' &&
+            url.includes('/api/v1/currentpicktaskassignments/') &&
+            url.includes(PARAM_NAME)
+        ) {
+            const urlObj = new URL(url, window.location.origin);
+            const ids = urlObj.searchParams.getAll(PARAM_NAME);
+
+            if (ids.length > MAX_IDS_PER_REQUEST) {
+                console.log(`[Pick List Assignment Tool] âœ… XHR con ${ids.length} IDs detectado. Dividiendo en chunks de ${MAX_IDS_PER_REQUEST}...`);
+
+                const chunks = [];
+                for (let i = 0; i < ids.length; i += MAX_IDS_PER_REQUEST) {
+                    chunks.push(ids.slice(i, i + MAX_IDS_PER_REQUEST));
+                }
+
+                const self = this;
+
+                Promise.all(chunks.map(chunk => {
+                    const chunkUrl = new URL(url, window.location.origin);
+                    chunkUrl.searchParams.delete(PARAM_NAME);
+                    chunk.forEach(id => chunkUrl.searchParams.append(PARAM_NAME, id));
+
+                    return fetch(chunkUrl.toString(), {
+                        method: 'GET',
+                        credentials: 'include',
+                        headers: { 'Accept': 'application/json' }
+                    }).then(r => r.json());
+                }))
+                .then(results => {
+                    const combined = {
+                        pickTaskAssignments: [],
+                        procurementListEnhancedAutoStatusMap: {}
+                    };
+
+                    results.forEach(chunk => {
+                        if (Array.isArray(chunk.pickTaskAssignments)) {
+                            combined.pickTaskAssignments = combined.pickTaskAssignments.concat(chunk.pickTaskAssignments);
+                        }
+                        if (chunk.procurementListEnhancedAutoStatusMap) {
+                            Object.assign(combined.procurementListEnhancedAutoStatusMap, chunk.procurementListEnhancedAutoStatusMap);
+                        }
+                    });
+
+                    const responseText = JSON.stringify(combined);
+                    console.log(`[Pick List Assignment Tool] ðŸ“Š Chunks combinados: ${Object.keys(combined.procurementListEnhancedAutoStatusMap).length} listas, ${combined.pickTaskAssignments.length} asignaciones`);
+
+                    Object.defineProperty(self, 'readyState', { get: () => 4, configurable: true });
+                    Object.defineProperty(self, 'status', { get: () => 200, configurable: true });
+                    Object.defineProperty(self, 'responseText', { get: () => responseText, configurable: true });
+                    Object.defineProperty(self, 'response', { get: () => responseText, configurable: true });
+                    self.dispatchEvent(new Event('readystatechange'));
+                    self.dispatchEvent(new Event('load'));
+                })
+                .catch(err => {
+                    console.error('[Pick List Assignment Tool] âš ï¸ Error en chunking XHR:', err);
+                    originalSend.apply(self, [body]);
+                });
+
+                return;
+            }
+        }
+
+        return originalSend.apply(this, [body]);
+    };
+    // =============================================
+
+
+    // =============================================
+    // AUTOCOMPLETE
+    // =============================================
+    let dropdownEl = null;
+    let currentInput = null;
+
+    // Usa execCommand('insertText') que simula escritura real reconocida por todos los frameworks
+    function setValueAndTrigger(inputEl, value) {
+        inputEl.focus();
+
+        // Seleccionar todo el texto actual para reemplazarlo
+        inputEl.select();
+
+        // execCommand simula escritura real del usuario â€” reconocido por Katal, React, Angular, Vue
+        const result = document.execCommand('insertText', false, value);
+
+        if (!result) {
+            // Fallback si execCommand no estÃ¡ disponible (poco probable pero por seguridad)
+            console.warn('[Pick List Assignment Tool] âš ï¸ execCommand no disponible, usando fallback...');
+            const nativeSetter = Object.getOwnPropertyDescriptor(
+                window.HTMLInputElement.prototype, 'value'
+            ).set;
+            nativeSetter.call(inputEl, value);
+            inputEl.dispatchEvent(new InputEvent('input', {
+                bubbles: true,
+                cancelable: true,
+                inputType: 'insertText',
+                data: value
+            }));
+            inputEl.dispatchEvent(new Event('change', { bubbles: true }));
+        } else {
+            console.log('[Pick List Assignment Tool] âœ… execCommand insertText ejecutado correctamente');
+        }
+    }
+
+    function createDropdown() {
+        const dropdown = document.createElement('ul');
+        dropdown.id = 'aa-autocomplete-dropdown';
+        Object.assign(dropdown.style, {
+            position: 'absolute',
+            zIndex: '99999',
+            background: '#fff',
+            border: '1px solid #ccc',
+            borderRadius: '6px',
+            boxShadow: '0 4px 12px rgba(0,0,0,0.15)',
+            listStyle: 'none',
+            margin: '0',
+            padding: '4px 0',
+            minWidth: '220px',
+            maxHeight: '200px',
+            overflowY: 'auto',
+            display: 'none',
+            fontFamily: 'sans-serif',
+            fontSize: '14px'
+        });
+        document.body.appendChild(dropdown);
+        return dropdown;
+    }
+
+    function positionDropdown(inputEl) {
+        const rect = inputEl.getBoundingClientRect();
+        dropdownEl.style.top = (rect.bottom + window.scrollY + 4) + 'px';
+        dropdownEl.style.left = (rect.left + window.scrollX) + 'px';
+        dropdownEl.style.width = rect.width + 'px';
+    }
+
+    function showSuggestions(inputEl, query) {
+        const filtered = AA_LIST
+            .filter(aa => aa.toLowerCase().includes(query.toLowerCase()))
+            .sort((a, b) => a.localeCompare(b));
+
+        dropdownEl.innerHTML = '';
+
+        if (filtered.length === 0 || query.trim() === '') {
+            dropdownEl.style.display = 'none';
+            return;
+        }
+
+        filtered.forEach(aa => {
+            const li = document.createElement('li');
+            li.textContent = aa;
+            Object.assign(li.style, {
+                padding: '8px 14px',
+                cursor: 'pointer',
+                borderRadius: '4px',
+                transition: 'background 0.15s'
+            });
+            li.addEventListener('mouseenter', () => { li.style.background = '#f0f4ff'; });
+            li.addEventListener('mouseleave', () => { li.style.background = ''; });
+            li.addEventListener('mousedown', (e) => {
+                e.preventDefault();
+                e.stopPropagation();
+                setValueAndTrigger(inputEl, aa);
+                dropdownEl.style.display = 'none';
+            });
+            dropdownEl.appendChild(li);
+        });
+
+        positionDropdown(inputEl);
+        dropdownEl.style.display = 'block';
+    }
+
+    function attachAutocomplete(inputEl) {
+        if (inputEl.dataset.aaAutocomplete) return;
+        inputEl.dataset.aaAutocomplete = 'true';
+        currentInput = inputEl;
+
+        inputEl.addEventListener('input', () => {
+            showSuggestions(inputEl, inputEl.value);
+        });
+
+        inputEl.addEventListener('focus', () => {
+            if (inputEl.value.trim() !== '') {
+                showSuggestions(inputEl, inputEl.value);
+            }
+        });
+
+        inputEl.addEventListener('blur', () => {
+            setTimeout(() => { dropdownEl.style.display = 'none'; }, 150);
+        });
+
+        inputEl.addEventListener('keydown', (e) => {
+            const items = dropdownEl.querySelectorAll('li');
+            const visible = dropdownEl.style.display === 'block';
+            if (!visible || items.length === 0) return;
+
+            const active = dropdownEl.querySelector('li.active');
+            let idx = Array.from(items).indexOf(active);
+
+            if (e.key === 'ArrowDown') {
+                e.preventDefault();
+                if (active) active.classList.remove('active');
+                idx = (idx + 1) % items.length;
+                items[idx].classList.add('active');
+                items[idx].style.background = '#f0f4ff';
+            } else if (e.key === 'ArrowUp') {
+                e.preventDefault();
+                if (active) active.classList.remove('active');
+                idx = (idx - 1 + items.length) % items.length;
+                items[idx].classList.add('active');
+                items[idx].style.background = '#f0f4ff';
+            } else if (e.key === 'Enter') {
+                if (active) {
+                    e.preventDefault();
+                    e.stopPropagation();
+                    setValueAndTrigger(inputEl, active.textContent);
+                    dropdownEl.style.display = 'none';
+                }
+            } else if (e.key === 'Escape') {
+                dropdownEl.style.display = 'none';
+            }
+        });
+    }
+
+    function scanForInput() {
+        document.querySelectorAll('input[placeholder="Enter associate ID"]').forEach(input => attachAutocomplete(input));
+        document.querySelectorAll('*').forEach(el => {
+            if (el.shadowRoot) {
+                el.shadowRoot.querySelectorAll('input[placeholder="Enter associate ID"]').forEach(input => attachAutocomplete(input));
+            }
+        });
+    }
+
+    dropdownEl = createDropdown();
+
+    const observer = new MutationObserver(() => { scanForInput(); });
+    observer.observe(document.body, { childList: true, subtree: true });
+
+    document.addEventListener('click', (e) => {
+        if (e.target !== currentInput && !dropdownEl.contains(e.target)) {
+            dropdownEl.style.display = 'none';
+        }
+    });
+
+    window.addEventListener('scroll', () => {
+        if (currentInput && dropdownEl.style.display === 'block') positionDropdown(currentInput);
+    });
+
+    window.addEventListener('resize', () => {
+        if (currentInput && dropdownEl.style.display === 'block') positionDropdown(currentInput);
+    });
+    // =============================================
+
+})();
